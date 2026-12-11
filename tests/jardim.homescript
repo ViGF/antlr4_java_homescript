@@ -1,0 +1,26 @@
+dispositivo interruptor irrigacao;
+
+string ambiente = "jardim";
+int quantidade_ciclos = 0;
+float umidade_solo = 20.0;
+
+IMPRIMIR "Ambiente: ", ambiente;
+IMPRIMIR "Umidade inicial: ", umidade_solo;
+
+SE ambiente == "jardim" {
+    LIGAR irrigacao;
+    IMPRIMIR "Irrigacao ligada.";
+} SENAO {
+    DESLIGAR irrigacao;
+    IMPRIMIR "Irrigacao desligada.";
+}
+
+ENQUANTO umidade_solo < 40.0 {
+    LIGAR irrigacao;
+    umidade_solo = umidade_solo + 5.0;
+    quantidade_ciclos = quantidade_ciclos + 1;
+    IMPRIMIR "Ciclo ", quantidade_ciclos, " - Umidade: ", umidade_solo;
+}
+
+DESLIGAR irrigacao;
+IMPRIMIR "Fim. Ciclos: ", quantidade_ciclos, " Umidade final: ", umidade_solo;

@@ -1,0 +1,27 @@
+dispositivo interruptor bomba_agua;
+
+string reservatorio = "caixa_principal";
+int capacidade_litros = 500;
+float nivel_agua = 15.0;
+
+IMPRIMIR "Reservatorio: ", reservatorio;
+IMPRIMIR "Nivel inicial: ", nivel_agua;
+IMPRIMIR "Nivel baixo? ", nivel_agua < 20.0;
+
+SE nivel_agua < 20.0 {
+    LIGAR bomba_agua;
+    IMPRIMIR "Bomba ligada, enchendo...";
+} SENAO {
+    DESLIGAR bomba_agua;
+    IMPRIMIR "Nivel ok, bomba desligada.";
+}
+
+ENQUANTO nivel_agua < 80.0 {
+    LIGAR bomba_agua;
+    nivel_agua = nivel_agua + 10.0;
+    IMPRIMIR "Nivel agora: ", nivel_agua;
+}
+
+DESLIGAR bomba_agua;
+IMPRIMIR "Nivel final: ", nivel_agua;
+IMPRIMIR "Ciclos necessarios: ", (nivel_agua - 15.0) / 10.0;

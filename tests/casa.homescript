@@ -1,0 +1,25 @@
+dispositivo interruptor ar_sala;
+dispositivo regulavel ventilador;
+
+string comodo = "sala";
+float temperatura = 29.0;
+
+IMPRIMIR "Comodo: ", comodo;
+IMPRIMIR "Temperatura: ", temperatura;
+IMPRIMIR "Esquentando? ", temperatura > 24.0;
+
+SE comodo == "sala" {
+    LIGAR ar_sala;
+    IMPRIMIR "Ar da sala ligado.";
+} SENAO {
+    DESLIGAR ar_sala;
+    IMPRIMIR "Ar desligado.";
+}
+
+ENQUANTO temperatura > 24.0 {
+    AUMENTAR ventilador 1.0;
+    temperatura = temperatura - 1.0;
+    IMPRIMIR "Temperatura: ", temperatura, " | Ventilador +1";
+}
+
+IMPRIMIR "Temperatura final: ", temperatura;
