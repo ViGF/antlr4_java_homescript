@@ -1,342 +1,222 @@
 package com.uepb.homescript;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.Map;
-
-import org.antlr.v4.runtime.ParserRuleContext;
-import org.antlr.v4.runtime.Token;
-import org.antlr.v4.runtime.tree.ParseTree;
-import org.antlr.v4.runtime.tree.TerminalNode;
-
 import com.uepb.exceptions.SemanticException;
-import com.uepb.homescript.HomeScriptParser.AdditiveExpressionContext;
-import com.uepb.homescript.HomeScriptParser.AssignmentContext;
-import com.uepb.homescript.HomeScriptParser.BlockContext;
-import com.uepb.homescript.HomeScriptParser.ComparisonContext;
-import com.uepb.homescript.HomeScriptParser.ConditionalContext;
-import com.uepb.homescript.HomeScriptParser.DeviceCommandContext;
-import com.uepb.homescript.HomeScriptParser.DeviceDeclarationContext;
-import com.uepb.homescript.HomeScriptParser.MultiplicativeExpressionContext;
-import com.uepb.homescript.HomeScriptParser.PrimaryExpressionContext;
-import com.uepb.homescript.HomeScriptParser.PrintStatementContext;
-import com.uepb.homescript.HomeScriptParser.ProgramContext;
-import com.uepb.homescript.HomeScriptParser.UnaryExpressionContext;
-import com.uepb.homescript.HomeScriptParser.VariableDeclarationContext;
-import com.uepb.homescript.HomeScriptParser.WhileLoopContext;
+import com.uepb.homescript.ast.Ast;
+import com.uepb.homescript.ast.Ast.Assign;
+import com.uepb.homescript.ast.Ast.Binary;
+import com.uepb.homescript.ast.Ast.Block;
+import com.uepb.homescript.ast.Ast.DeviceCommand;
+import com.uepb.homescript.ast.Ast.DeviceDecl;
+import com.uepb.homescript.ast.Ast.Expr;
+import com.uepb.homescript.ast.Ast.FloatLit;
+import com.uepb.homescript.ast.Ast.If;
+import com.uepb.homescript.ast.Ast.IntLit;
+import com.uepb.homescript.ast.Ast.Print;
+import com.uepb.homescript.ast.Ast.Program;
+import com.uepb.homescript.ast.Ast.Stmt;
+import com.uepb.homescript.ast.Ast.StringLit;
+import com.uepb.homescript.ast.Ast.Unary;
+import com.uepb.homescript.ast.Ast.VarDecl;
+import com.uepb.homescript.ast.Ast.VarRef;
+import com.uepb.homescript.ast.Ast.While;
 
-public class SemanticAnalyzer extends HomeScriptBaseVisitor<Type> {
+/**
+ * Análise semântica sobre a AST: usa a tabela de símbolos para checar escopo,
+ * declarações e tipos. Para no primeiro erro, com linha e coluna.
+ */
+public class SemanticAnalyzer {
 
-    private final Deque<Map<String, Symbol>> scopes = new ArrayDeque<>();
+    private final SymbolTable symbols = new SymbolTable();
 
-    public SemanticAnalyzer() {
-        scopes.push(new HashMap<>());
-    }
-
-    @Override
-    public Type visitProgram(ProgramContext ctx) {
-        for (var statement : ctx.statement()) {
-            visit(statement);
+    public void analyze(Program program) {
+        for (var statement : program.statements()) {
+            check(statement);
         }
-        return null;
     }
 
-    @Override
-    public Type visitBlock(BlockContext ctx) {
-        scopes.push(new HashMap<>());
+    // ------------------------------------------------------------------
+    // Instruções
+    // ------------------------------------------------------------------
+
+    private void check(Stmt stmt) {
+        switch (stmt) {
+            case DeviceDecl d ->
+                symbols.declare(d.name(), new Symbol.Device(d.kind()), d.line(), d.column());
+            case VarDecl v -> {
+                var actual = typeOf(v.value());
+                if (actual != v.type()) {
+                    throw error("tipo incompatível: esperava " + v.type()
+                        + ", mas a expressão é " + actual, v.value());
+                }
+                symbols.declare(v.name(), new Symbol.Variable(v.type()), v.line(), v.column());
+            }
+            case Assign a -> checkAssign(a);
+            case Print p -> p.args().forEach(this::typeOf);
+            case If i -> {
+                requireBoolean(typeOf(i.condition()), i.condition());
+                checkBlock(i.thenBlock());
+                if (i.elseBlock() != null) {
+                    checkBlock(i.elseBlock());
+                }
+            }
+            case While w -> {
+                requireBoolean(typeOf(w.condition()), w.condition());
+                checkBlock(w.body());
+            }
+            case DeviceCommand c -> checkDeviceCommand(c);
+        }
+    }
+
+    private void checkBlock(Block block) {
+        symbols.enterScope();
         try {
-            for (var statement : ctx.statement()) {
-                visit(statement);
+            for (var statement : block.statements()) {
+                check(statement);
             }
         } finally {
-            scopes.pop();
+            symbols.exitScope();
         }
-        return null;
     }
 
-    @Override
-    public Type visitDeviceDeclaration(DeviceDeclarationContext ctx) {
-        var kind = ctx.deviceKind().REGULAVEL() != null
-            ? DeviceKind.REGULAVEL
-            : DeviceKind.INTERRUPTOR;
-        declare(ctx.ID().getText(), new Symbol.Device(kind), ctx.ID().getSymbol());
-        return null;
-    }
-
-    @Override
-    public Type visitVariableDeclaration(VariableDeclarationContext ctx) {
-        var declared = primitiveType(ctx);
-        var actual = visit(ctx.expression());
-        if (actual != declared) {
-            throw new SemanticException(
-                "tipo incompatível: esperava " + declared + ", mas a expressão é " + actual,
-                ctx.expression().getStart()
-            );
-        }
-        declare(ctx.ID().getText(), new Symbol.Variable(declared), ctx.ID().getSymbol());
-        return null;
-    }
-
-    private Type primitiveType(VariableDeclarationContext ctx) {
-        var pt = ctx.primitiveType();
-        if (pt.INT_TYPE() != null) {
-            return Type.INT;
-        }
-        if (pt.FLOAT_TYPE() != null) {
-            return Type.FLOAT;
-        }
-        return Type.STRING;
-    }
-
-    @Override
-    public Type visitAssignment(AssignmentContext ctx) {
-        var symbol = lookup(ctx.ID().getText());
+    private void checkAssign(Assign a) {
+        var symbol = symbols.lookup(a.name());
         if (symbol == null) {
-            throw new SemanticException(
-                "variável '" + ctx.ID().getText() + "' não declarada.",
-                ctx.ID().getSymbol()
-            );
+            throw new SemanticException("variável '" + a.name() + "' não declarada.", a.line(), a.column());
         }
         if (symbol instanceof Symbol.Device) {
             throw new SemanticException(
-                "'" + ctx.ID().getText() + "' é um dispositivo e não pode ser atribuído.",
-                ctx.ID().getSymbol()
-            );
+                "'" + a.name() + "' é um dispositivo e não pode ser atribuído.", a.line(), a.column());
         }
         var expected = ((Symbol.Variable) symbol).type();
-        var actual = visit(ctx.expression());
+        var actual = typeOf(a.value());
         if (actual != expected) {
-            throw new SemanticException(
-                "tipo incompatível: esperava " + expected + ", mas a expressão é " + actual,
-                ctx.expression().getStart()
-            );
-        }
-        return null;
-    }
-
-    @Override
-    public Type visitPrintStatement(PrintStatementContext ctx) {
-        for (var expression : ctx.expression()) {
-            visit(expression);
-        }
-        return null;
-    }
-
-    @Override
-    public Type visitConditional(ConditionalContext ctx) {
-        requireBoolean(visit(ctx.expression()), ctx.expression().getStart());
-        visit(ctx.block(0));
-        if (ctx.block().size() > 1) {
-            visit(ctx.block(1));
-        }
-        return null;
-    }
-
-    @Override
-    public Type visitWhileLoop(WhileLoopContext ctx) {
-        requireBoolean(visit(ctx.expression()), ctx.expression().getStart());
-        visit(ctx.block());
-        return null;
-    }
-
-    private void requireBoolean(Type type, Token token) {
-        if (type != Type.BOOLEAN) {
-            throw new SemanticException(
-                "a condição deve ser uma expressão booleana (comparação), mas é " + type + ".",
-                token
-            );
+            throw error("tipo incompatível: esperava " + expected + ", mas a expressão é " + actual,
+                a.value());
         }
     }
 
-    @Override
-    public Type visitDeviceCommand(DeviceCommandContext ctx) {
-        var name = ctx.ID().getText();
-        var symbol = lookup(name);
+    private void checkDeviceCommand(DeviceCommand c) {
+        var symbol = symbols.lookup(c.device());
         if (!(symbol instanceof Symbol.Device device)) {
             throw new SemanticException(
-                "dispositivo '" + name + "' não declarado.",
-                ctx.ID().getSymbol()
-            );
+                "dispositivo '" + c.device() + "' não declarado.", c.line(), c.column());
         }
-        if (ctx.switchAction() != null) {
+        if (c.action().isSwitchAction()) {
             if (device.kind() != DeviceKind.INTERRUPTOR) {
                 throw new SemanticException(
-                    "dispositivo '" + name + "' é regulável e não aceita LIGAR/DESLIGAR.",
-                    ctx.ID().getSymbol()
-                );
+                    "dispositivo '" + c.device() + "' é regulável e não aceita LIGAR/DESLIGAR.",
+                    c.line(), c.column());
             }
-            return null;
+            return;
         }
         if (device.kind() != DeviceKind.REGULAVEL) {
             throw new SemanticException(
-                "dispositivo '" + name + "' é interruptor e não aceita AUMENTAR/DIMINUIR.",
-                ctx.ID().getSymbol()
-            );
+                "dispositivo '" + c.device() + "' é interruptor e não aceita AUMENTAR/DIMINUIR.",
+                c.line(), c.column());
         }
-        var operandType = visit(ctx.expression());
+        var operandType = typeOf(c.amount());
         if (operandType != Type.INT && operandType != Type.FLOAT) {
+            throw error("o operando de AUMENTAR/DIMINUIR deve ser numérico (INT ou FLOAT), mas é "
+                + operandType + ".", c.amount());
+        }
+    }
+
+    private void requireBoolean(Type type, Expr condition) {
+        if (type != Type.BOOLEAN) {
+            throw error("a condição deve ser uma expressão booleana (comparação), mas é " + type + ".",
+                condition);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Expressões: retornam o tipo da expressão
+    // ------------------------------------------------------------------
+
+    private Type typeOf(Expr expr) {
+        return switch (expr) {
+            case IntLit e -> Type.INT;
+            case FloatLit e -> Type.FLOAT;
+            case StringLit e -> Type.STRING;
+            case VarRef v -> typeOfVariable(v);
+            case Unary u -> {
+                var operand = typeOf(u.operand());
+                if (!isNumeric(operand)) {
+                    throw new SemanticException(
+                        "operador unário exige operando numérico (INT ou FLOAT), mas é " + operand + ".",
+                        u.line(), u.column());
+                }
+                yield operand;
+            }
+            case Binary b -> b.isComparison() ? typeOfComparison(b) : typeOfArithmetic(b);
+        };
+    }
+
+    private Type typeOfVariable(VarRef v) {
+        var symbol = symbols.lookup(v.name());
+        if (symbol == null) {
+            throw new SemanticException("variável '" + v.name() + "' não declarada.", v.line(), v.column());
+        }
+        if (symbol instanceof Symbol.Device) {
             throw new SemanticException(
-                "o operando de AUMENTAR/DIMINUIR deve ser numérico (INT ou FLOAT), mas é "
-                    + operandType + ".",
-                ctx.expression().getStart()
-            );
+                "'" + v.name() + "' é um dispositivo e não pode ser usado como valor.",
+                v.line(), v.column());
         }
-        return null;
+        return ((Symbol.Variable) symbol).type();
     }
 
-    @Override
-    public Type visitPrimaryExpression(PrimaryExpressionContext ctx) {
-        if (ctx.INTEGER() != null) {
-            return Type.INT;
-        }
-        if (ctx.FLOAT() != null) {
-            return Type.FLOAT;
-        }
-        if (ctx.STRING() != null) {
-            return Type.STRING;
-        }
-        if (ctx.ID() != null) {
-            var symbol = lookup(ctx.ID().getText());
-            if (symbol == null) {
-                throw new SemanticException(
-                    "variável '" + ctx.ID().getText() + "' não declarada.",
-                    ctx.ID().getSymbol()
-                );
-            }
-            if (symbol instanceof Symbol.Device) {
-                throw new SemanticException(
-                    "'" + ctx.ID().getText() + "' é um dispositivo e não pode ser usado como valor.",
-                    ctx.ID().getSymbol()
-                );
-            }
-            return ((Symbol.Variable) symbol).type();
-        }
-        return visit(ctx.expression());
-    }
-
-    @Override
-    public Type visitUnaryExpression(UnaryExpressionContext ctx) {
-        if (ctx.unaryExpression() == null) {
-            return visit(ctx.primaryExpression());
-        }
-        var operand = visit(ctx.unaryExpression());
-        if (operand != Type.INT && operand != Type.FLOAT) {
+    private Type typeOfArithmetic(Binary b) {
+        var left = typeOf(b.left());
+        var right = typeOf(b.right());
+        if (!isNumeric(left)) {
             throw new SemanticException(
-                "operador unário exige operando numérico (INT ou FLOAT), mas é " + operand + ".",
-                ctx.getStart()
-            );
+                "operador '" + b.op() + "' exige operando numérico à esquerda, mas é " + left + ".",
+                b.line(), b.column());
         }
-        return operand;
-    }
-
-    @Override
-    public Type visitAdditiveExpression(AdditiveExpressionContext ctx) {
-        return foldNumeric(ctx);
-    }
-
-    @Override
-    public Type visitMultiplicativeExpression(MultiplicativeExpressionContext ctx) {
-        return foldNumeric(ctx);
-    }
-
-    private Type foldNumeric(ParserRuleContext ctx) {
-        Type result = null;
-        String pendingOp = null;
-        TerminalNode pendingOpNode = null;
-        for (ParseTree child : ctx.children) {
-            if (child instanceof TerminalNode terminal) {
-                pendingOp = terminal.getText();
-                pendingOpNode = terminal;
-                continue;
-            }
-            var operandType = visit(child);
-            if (result == null) {
-                result = operandType;
-                continue;
-            }
-            checkNumericOperands(result, operandType, pendingOp, pendingOpNode);
-            if ("/".equals(pendingOp) && isZeroLiteral(child)) {
-                throw new SemanticException(
-                    "divisão por zero.",
-                    child instanceof ParserRuleContext prc ? prc.getStart() : null
-                );
-            }
-        }
-        return result;
-    }
-
-    private void checkNumericOperands(Type left, Type right, String op, TerminalNode opNode) {
-        Token token = opNode.getSymbol();
-        if (left != Type.INT && left != Type.FLOAT) {
+        if (!isNumeric(right)) {
             throw new SemanticException(
-                "operador '" + op + "' exige operando numérico à esquerda, mas é " + left + ".",
-                token
-            );
-        }
-        if (right != Type.INT && right != Type.FLOAT) {
-            throw new SemanticException(
-                "operador '" + op + "' exige operando numérico à direita, mas é " + right + ".",
-                token
-            );
+                "operador '" + b.op() + "' exige operando numérico à direita, mas é " + right + ".",
+                b.line(), b.column());
         }
         if (left != right) {
             throw new SemanticException(
-                "operador '" + op + "' não pode misturar " + left + " e " + right
-                    + " (tipagem estrita).",
-                token
-            );
+                "operador '" + b.op() + "' não pode misturar " + left + " e " + right
+                    + " (tipagem estrita).", b.line(), b.column());
         }
+        if (b.op().equals("/") && isZeroLiteral(b.right())) {
+            throw error("divisão por zero.", b.right());
+        }
+        return left;
     }
 
-    private boolean isZeroLiteral(ParseTree node) {
-        return node.getText().matches("0+(\\.0+)?");
-    }
-
-    @Override
-    public Type visitComparison(ComparisonContext ctx) {
-        var left = visit(ctx.additiveExpression(0));
-        var opCtx = ctx.comparisonOperator();
-        if (opCtx == null) {
-            return left;
-        }
-        var right = visit(ctx.additiveExpression(1));
-        var op = opCtx.getText();
-        if (op.equals("==") || op.equals("!=")) {
+    private Type typeOfComparison(Binary b) {
+        var left = typeOf(b.left());
+        var right = typeOf(b.right());
+        if (b.op().equals("==") || b.op().equals("!=")) {
             if (left != right) {
                 throw new SemanticException(
-                    "operador '" + op + "' exige operandos do mesmo tipo, mas são "
-                        + left + " e " + right + ".",
-                    opCtx.getStart()
-                );
+                    "operador '" + b.op() + "' exige operandos do mesmo tipo, mas são "
+                        + left + " e " + right + ".", b.line(), b.column());
             }
-        } else if ((left != Type.INT && left != Type.FLOAT) || left != right) {
+        } else if (!isNumeric(left) || left != right) {
             throw new SemanticException(
-                "operador '" + op + "' exige operandos numéricos do mesmo tipo.",
-                opCtx.getStart()
-            );
+                "operador '" + b.op() + "' exige operandos numéricos do mesmo tipo.",
+                b.line(), b.column());
         }
         return Type.BOOLEAN;
     }
 
-    private void declare(String name, Symbol symbol, Token token) {
-        var scope = scopes.peek();
-        if (scope.containsKey(name)) {
-            throw new SemanticException(
-                "'" + name + "' já declarado neste escopo.",
-                token
-            );
-        }
-        scope.put(name, symbol);
+    private static boolean isNumeric(Type type) {
+        return type == Type.INT || type == Type.FLOAT;
     }
 
-    private Symbol lookup(String name) {
-        for (var scope : scopes) {
-            var symbol = scope.get(name);
-            if (symbol != null) {
-                return symbol;
-            }
-        }
-        return null;
+    private static boolean isZeroLiteral(Expr expr) {
+        return (expr instanceof IntLit i && i.value() == 0)
+            || (expr instanceof FloatLit f && f.value() == 0.0);
+    }
+
+    /** Erro posicionado no início da expressão. */
+    private static SemanticException error(String message, Expr expr) {
+        var pos = Ast.startOf(expr);
+        return new SemanticException(message, pos.line(), pos.column());
     }
 }

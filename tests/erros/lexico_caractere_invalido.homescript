@@ -1,0 +1,4 @@
+int idade = 10;
+float temp = 20.5 @;
+string nome = "casa";
+int total = idade # 2;

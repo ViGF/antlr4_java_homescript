@@ -1,0 +1,3 @@
+string s = "valor: ";
+int n = 1;
+IMPRIMIR s + n;

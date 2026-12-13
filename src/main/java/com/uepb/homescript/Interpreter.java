@@ -6,26 +6,31 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.StringJoiner;
 
-import org.antlr.v4.runtime.ParserRuleContext;
-import org.antlr.v4.runtime.tree.ParseTree;
-import org.antlr.v4.runtime.tree.TerminalNode;
+import com.uepb.homescript.ast.Ast.Assign;
+import com.uepb.homescript.ast.Ast.Binary;
+import com.uepb.homescript.ast.Ast.Block;
+import com.uepb.homescript.ast.Ast.DeviceAction;
+import com.uepb.homescript.ast.Ast.DeviceCommand;
+import com.uepb.homescript.ast.Ast.DeviceDecl;
+import com.uepb.homescript.ast.Ast.Expr;
+import com.uepb.homescript.ast.Ast.FloatLit;
+import com.uepb.homescript.ast.Ast.If;
+import com.uepb.homescript.ast.Ast.IntLit;
+import com.uepb.homescript.ast.Ast.Print;
+import com.uepb.homescript.ast.Ast.Program;
+import com.uepb.homescript.ast.Ast.Stmt;
+import com.uepb.homescript.ast.Ast.StringLit;
+import com.uepb.homescript.ast.Ast.Unary;
+import com.uepb.homescript.ast.Ast.VarDecl;
+import com.uepb.homescript.ast.Ast.VarRef;
+import com.uepb.homescript.ast.Ast.While;
 
-import com.uepb.homescript.HomeScriptParser.AdditiveExpressionContext;
-import com.uepb.homescript.HomeScriptParser.AssignmentContext;
-import com.uepb.homescript.HomeScriptParser.BlockContext;
-import com.uepb.homescript.HomeScriptParser.ComparisonContext;
-import com.uepb.homescript.HomeScriptParser.ConditionalContext;
-import com.uepb.homescript.HomeScriptParser.DeviceCommandContext;
-import com.uepb.homescript.HomeScriptParser.DeviceDeclarationContext;
-import com.uepb.homescript.HomeScriptParser.MultiplicativeExpressionContext;
-import com.uepb.homescript.HomeScriptParser.PrimaryExpressionContext;
-import com.uepb.homescript.HomeScriptParser.PrintStatementContext;
-import com.uepb.homescript.HomeScriptParser.ProgramContext;
-import com.uepb.homescript.HomeScriptParser.UnaryExpressionContext;
-import com.uepb.homescript.HomeScriptParser.VariableDeclarationContext;
-import com.uepb.homescript.HomeScriptParser.WhileLoopContext;
-
-public class Interpreter extends HomeScriptBaseVisitor<Object> {
+/**
+ * Backend: interpretador que executa a AST (já validada pelo SemanticAnalyzer).
+ * Valores em tempo de execução: Integer (int), Double (float), String, Boolean.
+ * Dispositivos: interruptor guarda Boolean (ligado/desligado), regulável guarda um número.
+ */
+public class Interpreter {
 
     private static final int MAX_ITERATIONS = 100_000;
 
@@ -36,104 +41,83 @@ public class Interpreter extends HomeScriptBaseVisitor<Object> {
         scopes.push(new HashMap<>());
     }
 
-    @Override
-    public Object visitProgram(ProgramContext ctx) {
-        for (var statement : ctx.statement()) {
-            visit(statement);
+    public void run(Program program) {
+        for (var statement : program.statements()) {
+            exec(statement);
         }
-        return null;
     }
 
-    @Override
-    public Object visitBlock(BlockContext ctx) {
+    // ------------------------------------------------------------------
+    // Instruções
+    // ------------------------------------------------------------------
+
+    private void exec(Stmt stmt) {
+        switch (stmt) {
+            case DeviceDecl d ->
+                devices.put(d.name(), d.kind() == DeviceKind.INTERRUPTOR ? Boolean.FALSE : (Object) 0);
+            case VarDecl v -> scopes.peek().put(v.name(), eval(v.value()));
+            case Assign a -> assign(a);
+            case Print p -> {
+                var joiner = new StringJoiner(" ");
+                for (var arg : p.args()) {
+                    joiner.add(String.valueOf(eval(arg)));
+                }
+                System.out.println(joiner);
+            }
+            case If i -> {
+                if ((Boolean) eval(i.condition())) {
+                    execBlock(i.thenBlock());
+                } else if (i.elseBlock() != null) {
+                    execBlock(i.elseBlock());
+                }
+            }
+            case While w -> {
+                var iterations = 0;
+                while ((Boolean) eval(w.condition())) {
+                    if (++iterations > MAX_ITERATIONS) {
+                        throw new IllegalStateException(
+                            "limite de iterações excedido (" + MAX_ITERATIONS + ") — possível loop infinito."
+                        );
+                    }
+                    execBlock(w.body());
+                }
+            }
+            case DeviceCommand c -> execCommand(c);
+        }
+    }
+
+    private void execBlock(Block block) {
         scopes.push(new HashMap<>());
         try {
-            for (var statement : ctx.statement()) {
-                visit(statement);
+            for (var statement : block.statements()) {
+                exec(statement);
             }
         } finally {
             scopes.pop();
         }
-        return null;
     }
 
-    @Override
-    public Object visitDeviceDeclaration(DeviceDeclarationContext ctx) {
-        var kind = ctx.deviceKind().REGULAVEL() != null
-            ? DeviceKind.REGULAVEL
-            : DeviceKind.INTERRUPTOR;
-        devices.put(ctx.ID().getText(), kind == DeviceKind.INTERRUPTOR ? Boolean.FALSE : 0);
-        return null;
-    }
-
-    @Override
-    public Object visitVariableDeclaration(VariableDeclarationContext ctx) {
-        scopes.peek().put(ctx.ID().getText(), visit(ctx.expression()));
-        return null;
-    }
-
-    @Override
-    public Object visitAssignment(AssignmentContext ctx) {
-        var name = ctx.ID().getText();
-        var value = visit(ctx.expression());
+    private void assign(Assign a) {
+        var value = eval(a.value());
         for (var scope : scopes) {
-            if (scope.containsKey(name)) {
-                scope.put(name, value);
-                return null;
+            if (scope.containsKey(a.name())) {
+                scope.put(a.name(), value);
+                return;
             }
         }
-        throw new IllegalStateException("variável '" + name + "' não declarada.");
+        throw new IllegalStateException("variável '" + a.name() + "' não declarada.");
     }
 
-    @Override
-    public Object visitPrintStatement(PrintStatementContext ctx) {
-        var joiner = new StringJoiner(" ");
-        for (var expression : ctx.expression()) {
-            joiner.add(String.valueOf(visit(expression)));
-        }
-        System.out.println(joiner);
-        return null;
-    }
-
-    @Override
-    public Object visitConditional(ConditionalContext ctx) {
-        if ((Boolean) visit(ctx.expression())) {
-            visit(ctx.block(0));
-        } else if (ctx.block().size() > 1) {
-            visit(ctx.block(1));
-        }
-        return null;
-    }
-
-    @Override
-    public Object visitWhileLoop(WhileLoopContext ctx) {
-        var iterations = 0;
-        while ((Boolean) visit(ctx.expression())) {
-            if (++iterations > MAX_ITERATIONS) {
-                throw new IllegalStateException(
-                    "limite de iterações excedido (" + MAX_ITERATIONS + ") — possível loop infinito."
-                );
+    private void execCommand(DeviceCommand c) {
+        switch (c.action()) {
+            case LIGAR -> devices.put(c.device(), Boolean.TRUE);
+            case DESLIGAR -> devices.put(c.device(), Boolean.FALSE);
+            case AUMENTAR, DIMINUIR -> {
+                var delta = (Number) eval(c.amount());
+                var current = (Number) devices.get(c.device());
+                devices.put(c.device(), applyLevel(current, delta, c.action() == DeviceAction.DIMINUIR));
             }
-            visit(ctx.block());
         }
-        return null;
-    }
-
-    @Override
-    public Object visitDeviceCommand(DeviceCommandContext ctx) {
-        var name = ctx.ID().getText();
-        if (ctx.switchAction() != null) {
-            devices.put(name, ctx.switchAction().LIGAR() != null);
-            return null;
-        }
-        var delta = (Number) visit(ctx.expression());
-        var current = (Number) devices.get(name);
-        devices.put(name, applyLevel(current, delta, isDiminuir(ctx)));
-        return null;
-    }
-
-    private boolean isDiminuir(DeviceCommandContext ctx) {
-        return ctx.levelAction() != null && ctx.levelAction().DIMINUIR() != null;
     }
 
     private Number applyLevel(Number current, Number delta, boolean diminuir) {
@@ -147,27 +131,47 @@ public class Interpreter extends HomeScriptBaseVisitor<Object> {
         return diminuir ? c - d : c + d;
     }
 
-    @Override
-    public Object visitExpression(HomeScriptParser.ExpressionContext ctx) {
-        return visit(ctx.comparison());
+    // ------------------------------------------------------------------
+    // Expressões
+    // ------------------------------------------------------------------
+
+    private Object eval(Expr expr) {
+        return switch (expr) {
+            case IntLit e -> e.value();
+            case FloatLit e -> e.value();
+            case StringLit e -> e.value();
+            case VarRef v -> lookup(v.name());
+            case Unary u -> {
+                var value = eval(u.operand());
+                if (!u.op().equals("-")) {
+                    yield value;
+                }
+                yield (value instanceof Integer i) ? (Object) (-i) : (Object) (-((Double) value));
+            }
+            case Binary b -> evalBinary(b);
+        };
     }
 
-    @Override
-    public Object visitComparison(ComparisonContext ctx) {
-        var left = visit(ctx.additiveExpression(0));
-        var opCtx = ctx.comparisonOperator();
-        if (opCtx == null) {
-            return left;
+    private Object lookup(String name) {
+        for (var scope : scopes) {
+            if (scope.containsKey(name)) {
+                return scope.get(name);
+            }
         }
-        var right = visit(ctx.additiveExpression(1));
-        return switch (opCtx.getText()) {
+        throw new IllegalStateException("variável '" + name + "' não declarada.");
+    }
+
+    private Object evalBinary(Binary b) {
+        var left = eval(b.left());
+        var right = eval(b.right());
+        return switch (b.op()) {
             case "==" -> left.equals(right);
             case "!=" -> !left.equals(right);
             case ">" -> compare(left, right) > 0;
             case "<" -> compare(left, right) < 0;
             case ">=" -> compare(left, right) >= 0;
             case "<=" -> compare(left, right) <= 0;
-            default -> throw new IllegalStateException("operador inválido: " + opCtx.getText());
+            default -> applyNumeric((Number) left, (Number) right, b.op());
         };
     }
 
@@ -176,34 +180,6 @@ public class Interpreter extends HomeScriptBaseVisitor<Object> {
             return Integer.compare(li, ri);
         }
         return Double.compare(((Number) left).doubleValue(), ((Number) right).doubleValue());
-    }
-
-    @Override
-    public Object visitAdditiveExpression(AdditiveExpressionContext ctx) {
-        return foldNumeric(ctx);
-    }
-
-    @Override
-    public Object visitMultiplicativeExpression(MultiplicativeExpressionContext ctx) {
-        return foldNumeric(ctx);
-    }
-
-    private Object foldNumeric(ParserRuleContext ctx) {
-        Object result = null;
-        String pendingOp = null;
-        for (ParseTree child : ctx.children) {
-            if (child instanceof TerminalNode terminal) {
-                pendingOp = terminal.getText();
-                continue;
-            }
-            var value = visit(child);
-            if (result == null) {
-                result = value;
-                continue;
-            }
-            result = applyNumeric((Number) result, (Number) value, pendingOp);
-        }
-        return result;
     }
 
     private Number applyNumeric(Number left, Number right, String op) {
@@ -220,47 +196,13 @@ public class Interpreter extends HomeScriptBaseVisitor<Object> {
             case "+" -> left.intValue() + right.intValue();
             case "-" -> left.intValue() - right.intValue();
             case "*" -> left.intValue() * right.intValue();
-            case "/" -> left.intValue() / right.intValue();
+            case "/" -> {
+                if (right.intValue() == 0) {
+                    throw new IllegalStateException("Erro de Execução: divisão por zero.");
+                }
+                yield left.intValue() / right.intValue();
+            }
             default -> throw new IllegalStateException("operador inválido: " + op);
         };
-    }
-
-    @Override
-    public Object visitUnaryExpression(UnaryExpressionContext ctx) {
-        if (ctx.unaryExpression() == null) {
-            return visit(ctx.primaryExpression());
-        }
-        var value = visit(ctx.unaryExpression());
-        if (ctx.MINUS() == null) {
-            return value;
-        }
-        if (value instanceof Integer i) {
-            return -i;
-        }
-        return -((Double) value);
-    }
-
-    @Override
-    public Object visitPrimaryExpression(PrimaryExpressionContext ctx) {
-        if (ctx.INTEGER() != null) {
-            return Integer.valueOf(ctx.INTEGER().getText());
-        }
-        if (ctx.FLOAT() != null) {
-            return Double.valueOf(ctx.FLOAT().getText());
-        }
-        if (ctx.STRING() != null) {
-            var text = ctx.STRING().getText();
-            return text.substring(1, text.length() - 1);
-        }
-        if (ctx.ID() != null) {
-            var name = ctx.ID().getText();
-            for (var scope : scopes) {
-                if (scope.containsKey(name)) {
-                    return scope.get(name);
-                }
-            }
-            throw new IllegalStateException("variável '" + name + "' não declarada.");
-        }
-        return visit(ctx.expression());
     }
 }

@@ -13,11 +13,14 @@ import picocli.CommandLine.Option;
 )
 public class CompilerCLI implements Callable<Integer>{
 
-    @Option(names = {"-i", "--input"}, description = "O arquivo fonte .homescript")
+    @Option(names = {"-i", "--input"}, required = true, description = "O arquivo fonte .homescript")
     private File input;
 
-    @Option(names = {"-v", "--verbose"}, description = "Mostra árvore sintática")
+    @Option(names = {"-v", "--verbose"}, description = "Mostra árvore sintática (parse tree do ANTLR em janela)")
     private boolean verbose = false;
+
+    @Option(names = {"-a", "--ast"}, description = "Imprime a AST (árvore sintática abstrata) no console")
+    private boolean showAst = false;
 
     private final CompilerEngine engine;
 
@@ -28,7 +31,7 @@ public class CompilerCLI implements Callable<Integer>{
     @Override
     public Integer call() throws Exception {
         try {
-            engine.execute(input, null, verbose);
+            engine.execute(input, null, verbose, showAst);
             return 0;
         } catch (Exception error) {
             System.err.println(error.getMessage());

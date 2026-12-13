@@ -193,3 +193,8 @@ ID
 WS
     : [ \t\r\n]+ -> skip
     ;
+
+// Comentarios de linha (ignorados)
+LINE_COMMENT
+    : '//' ~[\r\n]* -> skip
+    ;

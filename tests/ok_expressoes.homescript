@@ -1,0 +1,23 @@
+// precedencia, parenteses, unario e comparacao de strings
+int a = 2 + 3 * 4;
+int b = (2 + 3) * 4;
+int c = -a + 10;
+float d = 10.0 / 4.0;
+string s = "casa";
+
+IMPRIMIR "a=", a, " b=", b, " c=", c, " d=", d;
+IMPRIMIR s == "casa", s != "sala", a < b, a >= 14;
+
+int i = 0;
+ENQUANTO i < 3 {
+    int j = 0;
+    ENQUANTO j < 2 {
+        j = j + 1;
+    }
+    i = i + 1;
+}
+IMPRIMIR "i=", i;
+
+dispositivo regulavel ventilador;
+AUMENTAR ventilador 3;
+DIMINUIR ventilador 1;

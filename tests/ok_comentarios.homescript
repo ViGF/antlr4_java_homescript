@@ -1,0 +1,4 @@
+// Comentarios de linha sao ignorados pelo analisador lexico
+dispositivo interruptor luz; // fim de linha tambem pode ter comentario
+LIGAR luz;
+IMPRIMIR "ok"; // nada disso atrapalha
