@@ -1,6 +1,6 @@
 # HomeScript — Compilador/Interpretador para Automação Residencial
 
-**Projeto 02 — Compilador para DSL Customizada** · Disciplina de Compiladores · UEPB
+**Projeto — Compilador para DSL Customizada** · Disciplina de Compiladores · UEPB
 
 **Integrantes:** Ingridy Abrantes de Matos, Stephany Bianca Silva Lima e Vitório Gomes de Freitas
 
